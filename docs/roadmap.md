@@ -552,6 +552,14 @@ programs now start (`/usr/bin/true`, `/usr/bin/env` from the
 single-user shell), and the probe checks it (224 checks). The choices
 and what is left are in `docs/deferred.md`, "Step 6's choices", S-26.
 
+*Process, 31 October 2026.* The noemulator checks are now one script,
+`docs/tools/regress/regress.sh` (build, probe, Ctrl-C, dynamic
+programs, fuzz, emulator server), and `docs/method.md` has a section,
+"Done means evidenced", from published guidance on agentic coding and
+this tree's own record. The script's first run passed steps on a stale
+boot disk because it had not found `nbmakefs`; it now stops when a disk
+is not made. All steps pass on 0156.
+
 *Next, as of 27 October 2026.* Step 4's calls are in, through `fork`
 (0151); S-23 is closed (0152); signals are 0153; `mmap` is step 6.
 The rest of the 42 calls still `nosys` follow, as `/etc/rc` and the

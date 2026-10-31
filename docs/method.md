@@ -91,6 +91,48 @@ matched SeaBIOS's SMM dump.
 Match on the process name, remembering Linux truncates it to fifteen
 characters: `pkill -x qemu-system-i38`. `RULES.md` §8 has the rest.
 
+### Done means evidenced
+
+Added 31 October 2026, from published guidance on agentic coding
+(Anthropic's Claude Code best practices; Spotify's account of its
+background coding agents; practitioners' logs of what goes wrong
+unsupervised) and from this tree's own record. The recurring failures
+are a claim of success with nothing run, a "done" with no evidence per
+requirement, a TODO left in committed code, and a change that breaks
+what depends on it. This tree has had each: the reviewer's claims that
+Lite2's `sigreturn` takes its argument, that `mmap` held a vnode
+reference, and that `/dev/zero` goes through the device pager were all
+wrong, and each was caught only by reading the source or running it.
+
+- **"Done" is the output of `docs/tools/regress/regress.sh`**, run on
+  the tree as committed, not a sentence. A report says which step ran
+  and the line it found. A step that was not run is said not to have
+  been run.
+- **A check that must always happen is a script, not a memory.** If a
+  rule keeps being missed, it goes in the script (or a hook), not in
+  more emphasis here.
+- **Review is by someone who did not write the code**, against the
+  written plan and this tree's rules, and told to report only what
+  affects correctness and to skip style: a reviewer asked to find
+  problems will always find something, and fixing all of it adds
+  layers for cases that cannot happen. Its claims are data until read
+  against the source or run (see "Verdicts written before reading").
+- **A fuzz run is not a review.** 5,000 hostile `mmap` calls passed
+  while a private map of the console followed by `fork()` hung the
+  machine, and only an independent second look found it. For anything
+  that holds a resource (a mapping, a port, a vnode), test it across
+  `fork`, `exec` and exit as well as with hostile arguments.
+- **Plan in read-only mode first** and put the plan to the maintainer
+  when it is expensive to redo; wrong assumptions surface before they
+  are code.
+- **After two failed corrections, start again** from a fresh prompt
+  or a fresh clone that folds in what was learned. A third patch on a
+  conversation that already holds two failed ones mostly repeats them.
+- **Keep what survives a context reset in files.** The rules are here,
+  the roadmap is `docs/roadmap.md`, the choices are in
+  `docs/deferred.md`; a session that has to rebuild them from memory
+  will drop some.
+
 ---
 
 ## 3. The precedent method
@@ -351,6 +393,12 @@ tree.
 
 **Dry-run on a fresh clone, and build in it.** A patch that applies and
 does not build is worse than no patch.
+
+The checks before a patch is offered are `docs/tools/regress/regress.sh`
+(one step at a time is allowed: `sh regress.sh probe`). It needs the
+sandbox and test directories its header lists, and it takes about
+forty minutes. Its minimum check count (`MIN_CHECKS`) is raised when
+the probe gains checks.
 
 ---
 
