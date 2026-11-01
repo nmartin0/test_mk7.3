@@ -8,6 +8,8 @@
 #   ctrlc     single-user sh: Ctrl-C ends a loop, a sleep and a child; a trap runs
 #   dynamic   NetBSD's dynamically linked true and false run
 #   fuzz      5,000 hostile mmap/munmap/mprotect calls from a child kill nothing
+#   sockfuzz  5,000 hostile bind/connect/sendto/recvfrom/setsockopt/getsockopt/
+#             utimes calls from a child kill nothing; sockets still carry data
 #   emulator  the server WITH the emulator still runs 20 loops of cat|sort|wc
 #
 # Exits 0 only if every step run passed.  The point is that "done" is this
@@ -29,7 +31,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${REPO:-$(cd "$HERE/../../.." && pwd)}; SB=${SB:-/tmp/sb}
 B=${B:-$SB/w46}; N=${N:-$SB/ne2}; E=${E:-$SB/emu2}
-MIN_CHECKS=${MIN_CHECKS:-224}
+MIN_CHECKS=${MIN_CHECKS:-303}
 T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
 export REPO
 REALHOME=$HOME
@@ -151,6 +153,18 @@ step_fuzz() {
 	want "fuzz: no result outside the expected errors" "$N/o/serial.txt" "other 0"
 }
 
+step_sockfuzz() {
+	useserver
+	sh "$REPO/docs/tools/noemuprobe/mkprobe.sh" "$T/sfuzz.aout" "$HERE/sockfuzz.c" > "$T/mksfuzz.log" 2>&1 || { fail "sockfuzz builds"; return; }
+	cp "$T/sfuzz.aout" "$N/root/root/sockfuzz"; chmod 755 "$N/root/root/sockfuzz"
+	printf 'default_pager default_pager hd0b\nname_server name_server\nstartup startup -i /root/sockfuzz hd0a\n' > "$N/conf.sockfuzz"
+	printf 'sleep 300\nshot end\n' > "$T/script.sockfuzz"
+	disk "$N" "$N/conf.sockfuzz" || { fail "sockfuzz: no boot disk"; return; }; boot "$N" "$T/script.sockfuzz" serial
+	grep -a 'FUZZ' "$N/o/serial.txt" | tail -3
+	want "sockfuzz: the child finished with status 0" "$N/o/serial.txt" "FUZZ child status 0"
+	want "sockfuzz: sockets still carry data afterwards" "$N/o/serial.txt" "data ok"
+}
+
 step_emulator() {
 	O=$B/obj/at386/lites/STD+WS+osfmach3
 	cp "$O/server/startup.Lites.1.1.u3.STD+WS+osfmach3" "$E/srv/startup"; cp "$O/emulator/emulator.Lites.1.1.u3" "$E/srv/emulator"
@@ -172,10 +186,10 @@ E
 	want "emulator: 20 loops, then HOLD-OK" "$T/emu.txt" "HOLD-OK"
 }
 
-[ $# -gt 0 ] || set -- build probe ctrlc dynamic fuzz emulator
+[ $# -gt 0 ] || set -- build probe ctrlc dynamic fuzz sockfuzz emulator
 for s in "$@"; do
 	echo "== $s"
-	case $s in build|probe|ctrlc|dynamic|fuzz|emulator) step_$s ;; *) echo "unknown step $s"; exit 2 ;; esac
+	case $s in build|probe|ctrlc|dynamic|fuzz|sockfuzz|emulator) step_$s ;; *) echo "unknown step $s"; exit 2 ;; esac
 done
 if [ $FAILED -eq 0 ]; then echo "ALL PASSED"; else echo "SOMETHING FAILED"; fi
 exit $FAILED

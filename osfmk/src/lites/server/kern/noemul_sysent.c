@@ -21,12 +21,14 @@
 int	nosys();
 int	__sysctl();
 int	accept();
+int	bind();
 int	chdir();
 int	chflags();
 int	chmod();
 int	chown();
 int	chroot();
 int	close();
+int	connect();
 int	dup();
 int	dup2();
 int	execve();
@@ -59,6 +61,7 @@ int	getpriority();
 int	getrlimit();
 int	getrusage();
 int	getsockname();
+int	getsockopt();
 int	gettimeofday();
 int	getuid();
 int	ioctl();
@@ -108,6 +111,7 @@ int	ptrace();
 int	quotactl();
 int	readlink();
 int	reboot();
+int	recvfrom();
 int	recvmsg();
 int	rename();
 int	revoke();
@@ -122,6 +126,7 @@ int	s_write();
 int	s_writev();
 int	saccess();
 int	sendmsg();
+int	sendto();
 int	setegid();
 int	seteuid();
 int	setgid();
@@ -131,6 +136,7 @@ int	setlogin();
 int	setpgid();
 int	setpriority();
 int	setsid();
+int	setsockopt();
 int	setuid();
 int	shutdown();
 int	sigaction();
@@ -149,6 +155,7 @@ int	truncate();
 int	umask();
 int	unlink();
 int	unmount();
+int	utimes();
 int	wait4();
 
 struct sysent noemul_sysent[] = {
@@ -181,7 +188,7 @@ struct sysent noemul_sysent[] = {
 	{ 4, ptrace },			/* 26 = ptrace */
 	{ 3, recvmsg },			/* 27 = recvmsg */
 	{ 3, sendmsg },			/* 28 = sendmsg */
-	{ 6, nosys },			/* 29 = recvfrom, not in the server */
+	{ 6, recvfrom },			/* 29 = recvfrom */
 	{ 3, accept },			/* 30 = accept */
 	{ 3, getpeername },		/* 31 = getpeername */
 	{ 3, getsockname },		/* 32 = getsockname */
@@ -254,14 +261,14 @@ struct sysent noemul_sysent[] = {
 	{ 1, fsync },			/* 95 = fsync */
 	{ 3, setpriority },		/* 96 = setpriority */
 	{ 3, socket },			/* 97 = socket */
-	{ 3, nosys },			/* 98 = connect, not in the server */
+	{ 3, connect },			/* 98 = connect */
 	{ 3, nosys },			/* 99 = old accept, not in the server */
 	{ 2, getpriority },		/* 100 = getpriority */
 	{ 4, nosys },			/* 101 = old send, not in the server */
 	{ 4, nosys },			/* 102 = old recv, not in the server */
 	{ 1, noemul_sigreturn },		/* 103 = sigreturn */
-	{ 3, nosys },			/* 104 = bind, not in the server */
-	{ 5, nosys },			/* 105 = setsockopt, not in the server */
+	{ 3, bind },			/* 104 = bind */
+	{ 5, setsockopt },		/* 105 = setsockopt */
 	{ 2, listen },			/* 106 = listen */
 	{ 0, nosys },			/* 107 = obsolete vtimes */
 	{ 3, osigvec },			/* 108 = old sigvec */
@@ -278,7 +285,7 @@ struct sysent noemul_sysent[] = {
 #endif
 	{ 2, gettimeofday },		/* 116 = gettimeofday */
 	{ 2, getrusage },		/* 117 = getrusage */
-	{ 5, nosys },			/* 118 = getsockopt, not in the server */
+	{ 5, getsockopt },		/* 118 = getsockopt */
 #if vax
 	{ 1, nosys },			/* 119 = resuba, not in the server */
 #else
@@ -297,12 +304,12 @@ struct sysent noemul_sysent[] = {
 	{ 2, oftruncate },		/* 130 = old ftruncate */
 	{ 2, flock },			/* 131 = flock */
 	{ 2, mkfifo },			/* 132 = mkfifo */
-	{ 6, nosys },			/* 133 = sendto, not in the server */
+	{ 6, sendto },			/* 133 = sendto */
 	{ 2, shutdown },			/* 134 = shutdown */
 	{ 4, socketpair },		/* 135 = socketpair */
 	{ 2, mkdir },			/* 136 = mkdir */
 	{ 1, rmdir },			/* 137 = rmdir */
-	{ 2, nosys },			/* 138 = utimes, not in the server */
+	{ 2, utimes },			/* 138 = utimes */
 	{ 0, nosys },			/* 139 = obsolete 4.2 sigreturn */
 	{ 2, s_adjtime },		/* 140 = adjtime */
 	{ 3, nosys },			/* 141 = old getpeername, not in the server */

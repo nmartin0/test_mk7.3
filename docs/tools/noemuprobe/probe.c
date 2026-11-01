@@ -31,6 +31,10 @@ struct timeval { long tv_sec, tv_usec; };
 struct stat { unsigned long st_dev; unsigned long st_ino; unsigned short st_mode; short st_nlink; unsigned long st_uid, st_gid, st_rdev;
 	long st_atime, st_atimens, st_mtime, st_mtimens, st_ctime, st_ctimens; long long st_size; long long st_blocks; unsigned long st_blksize, st_flags, st_gen; long st_lspare; long long st_qspare[2]; };
 static char unal[128];
+static int sameb(const char *a, const char *b, int n){ int i; for (i = 0; i < n; i++) if (a[i] != b[i]) return 0; return 1; }
+struct sun { unsigned char len, fam; char path[104]; };	/* struct sockaddr_un, 4.4BSD's */
+static int mkun(struct sun *u, const char *path)
+{ int i; u->fam = 1; for (i = 0; path[i]; i++) u->path[i] = path[i]; u->path[i] = 0; u->len = 2 + i + 1; return u->len; }
 /* signals (step 5): 4.4BSD-Lite2's i386 sigcontext, and what the handlers saw */
 struct sigctx { int sc_onstack, sc_mask, sc_sp, sc_fp, sc_ap, sc_pc, sc_ps; };
 static volatile int h_sig, h_code, h_mask, h_count, h_nested, h_onalt, h_wfd = -1, h_scmask, h_sconstack, h_usr2;
@@ -155,7 +159,7 @@ int start_c(int *kframe)
 	  m[0] = 7; m[8191] = 9; check("mmap anonymous is writable", m[0] == 7 && m[8191] == 9);
 	  r = sc(116, (struct timeval *)(m + 4096), 0); check("kernel copyout into the mapping", !scerr);
 	  b = MMAP(a, 4096, 3, MAP_FIXED_ANON_PRIV, -1, 0);
-	  check("mmap MAP_FIXED over a mapping: same address, fresh zero page", !scerr && b == a && m[0] == 0 && m[4096] != 0);
+	  check("mmap MAP_FIXED over a mapping: same address, fresh zero page", !scerr && b == a && m[0] == 0 && (m[4096] | m[4097] | m[4098] | m[4099]) != 0);	/* the next page still holds the time from the call above: any of its four bytes (the low one alone is 0 one second in 256) */
 	  b = MMAP(a + 1, 4096, 3, MAP_FIXED_ANON_PRIV, -1, 0); check("MAP_FIXED unaligned -> EINVAL (22)", scerr && b == 22);
 	  b = MMAP(0xfffff000, 0x2000, 3, MAP_FIXED_ANON_PRIV, -1, 0); check("MAP_FIXED that wraps 4G -> EINVAL", scerr && b == 22);
 	  b = MMAP(0, 0x80000000u, 3, MAP_ANON_PRIV, -1, 0); check("mmap length over 2G -> EINVAL", scerr && b == 22);
@@ -263,6 +267,108 @@ int start_c(int *kframe)
 	    check("page 3, never read, still reads after the unlink", q[3 * 4096] == '3');
 	    sc(73, a, 16384);
 	    sc(21, "ufs", "/", 0x10001, mnt); }	/* and read-only again */
+	  /* sockets (step 7): bind, connect, sendto, recvfrom, setsockopt, getsockopt; and utimes */
+	  { static struct sun ua, ub, fr; static int ob[40]; static long mnt2[16]; static struct stat us; long long cf;
+	    int sv[2], sa, sb2, s3, n, e, fl, vi, gl, ut; char rb[32]; struct timeval tvs[2]; long ulen, ulen2;
+	    r = sc(135, 1, 2, 0, sv); check("socketpair(AF_UNIX, SOCK_DGRAM)", !scerr);
+	    n = sc(133, sv[0], "hello", 5, 0, 0, 0); check("sendto on a socketpair, no address: 5", !scerr && n == 5);
+	    n = sc(29, sv[1], rb, 32, 0, 0, 0); check("recvfrom, no address: 5 bytes, the same", !scerr && n == 5 && sameb(rb, "hello", 5));
+	    n = sc(29, sv[1], rb, 32, 0x80, 0, 0); check("recvfrom MSG_DONTWAIT on an empty socket: EWOULDBLOCK (35)", scerr && n == 35);
+	    fl = 106; n = sc(133, sv[0], "abc", 3, 0, 0, 0); n = sc(29, sv[1], rb, 32, 0, &fr, &fl);
+	    check("recvfrom with an address buffer, unbound sender: 3 bytes, address length 16 (sun_noname)", !scerr && n == 3 && fl == 16);
+	    fl = -5; sc(133, sv[0], "abc", 3, 0, 0, 0); n = sc(29, sv[1], rb, 32, 0, &fr, &fl); e = scerr;
+	    check("recvfrom with a negative address length: 3 bytes, length 0", !e && n == 3 && fl == 0);
+	    n = sc(133, sv[0], "abc", 3, 0, 0x10, 10); check("sendto with a bad address pointer and a length: EFAULT (14)", scerr && n == 14);
+	    sc(29, sv[1], rb, 32, 0x80, 0, 0);
+	    n = sc(133, sv[0], (char *)0x10, 3, 0, 0, 0); check("sendto from a bad buffer: EFAULT (14)", scerr && n == 14);
+	    n = sc(133, sv[0], "abc", 0x80000000u, 0, 0, 0); check("sendto of 2 GB: EINVAL (22)", scerr && n == 22);
+	    n = sc(29, sv[1], rb, 0x80000000u, 0, 0, 0); check("recvfrom of 2 GB: EINVAL (22)", scerr && n == 22);
+	    n = sc(133, sv[0], unal, 70000, 0, 0, 0); check("sendto of 70000 bytes in a datagram: an error, EMSGSIZE (40)", scerr && n == 40);
+	    sc(133, sv[0], "abc", 3, 0, 0, 0); fl = 106;
+	    n = sc(29, sv[1], rb, 32, 0, &fr, (int *)0x10); check("recvfrom with a bad length pointer: EFAULT (14)", scerr && n == 14);
+	    sc(133, sv[0], "abc", 3, 0, 0, 0);
+	    n = sc(29, sv[1], rb, 32, 0, (char *)0x10, &fl); e = scerr; check("recvfrom into a bad address buffer: EFAULT (14)", e && n == 14);
+	    sc(29, sv[1], rb, 32, 0x80, 0, 0);
+	    n = sc(133, 99, "a", 1, 0, 0, 0); check("sendto on a bad descriptor: EBADF (9)", scerr && n == 9);
+	    n = sc(133, con, "a", 1, 0, 0, 0); check("sendto on a terminal: ENOTSOCK (38)", scerr && n == 38);
+	    n = sc(29, 99, rb, 4, 0, 0, 0); check("recvfrom on a bad descriptor: EBADF (9)", scerr && n == 9);
+	    /* options */
+	    vi = 8192; n = sc(105, sv[0], 0xffff, 0x1001, &vi, 4); check("setsockopt SO_SNDBUF 8192", !scerr);
+	    gl = 4; vi = 0; n = sc(118, sv[0], 0xffff, 0x1001, &vi, &gl); check("getsockopt SO_SNDBUF: 8192, length 4", !scerr && vi == 8192 && gl == 4);
+	    gl = 4; vi = 0; n = sc(118, sv[0], 0xffff, 0x1008, &vi, &gl); check("getsockopt SO_TYPE: SOCK_DGRAM (2)", !scerr && vi == 2 && gl == 4);
+	    gl = 2; vi = 0x7f7f7f7f; n = sc(118, sv[0], 0xffff, 0x1008, &vi, &gl); check("getsockopt with room for 2 bytes: length 2, the other bytes untouched", !scerr && gl == 2 && (vi >> 16) == 0x7f7f);
+	    gl = 0; vi = 0x5a5a5a5a; n = sc(118, sv[0], 0xffff, 0x1008, &vi, &gl); check("getsockopt with length 0: succeeds, copies nothing", !scerr && gl == 0 && vi == 0x5a5a5a5a);
+	    gl = -1; n = sc(118, sv[0], 0xffff, 0x1008, &vi, &gl); check("getsockopt with length -1: EINVAL (22)", scerr && n == 22);
+	    gl = 0x7fffffff; vi = 0; n = sc(118, sv[0], 0xffff, 0x1008, &vi, &gl); check("getsockopt with length 2 GB: clipped to the option, 4", !scerr && gl == 4 && vi == 2);
+	    gl = 4; n = sc(118, sv[0], 0xffff, 0x1008, (int *)0x10, &gl); check("getsockopt into a bad buffer: EFAULT (14)", scerr && n == 14);
+	    n = sc(118, sv[0], 0xffff, 0x1008, &vi, (int *)0x10); check("getsockopt with a bad length pointer: EFAULT (14)", scerr && n == 14);
+	    n = sc(118, 99, 0xffff, 0x1008, &vi, &gl); check("getsockopt on a bad descriptor: EBADF (9)", scerr && n == 9);
+	    n = sc(118, con, 0xffff, 0x1008, &vi, &gl); check("getsockopt on a terminal: ENOTSOCK (38)", scerr && n == 38);
+	    vi = 1; n = sc(105, sv[0], 0xffff, 0x1001, &vi, -1); check("setsockopt with size -1: EINVAL (22) (Lite2's MLEN test is unsigned)", scerr && n == 22);
+	    n = sc(105, sv[0], 0xffff, 0x1001, &vi, 0x7fffffff); check("setsockopt with size 2 GB: EINVAL (22)", scerr && n == 22);
+	    ob[0] = 8192; n = sc(105, sv[0], 0xffff, 0x1001, ob, 108); check("setsockopt with size 108, what an mbuf holds (MLEN): accepted", !scerr);
+	    n = sc(105, sv[0], 0xffff, 0x1001, ob, 109); check("setsockopt with size 109, one more: EINVAL (22)", scerr && n == 22);
+	    n = sc(105, sv[0], 0xffff, 0x1001, (int *)0x10, 4); check("setsockopt from a bad buffer: EFAULT (14)", scerr && n == 14);
+	    n = sc(105, 99, 0xffff, 0x1001, &vi, 4); check("setsockopt on a bad descriptor: EBADF (9)", scerr && n == 9);
+	    n = sc(105, con, 0xffff, 0x1001, &vi, 4); check("setsockopt on a terminal: ENOTSOCK (38)", scerr && n == 38);
+	    n = sc(105, sv[0], 0xffff, 0x1001, 0, 4); check("setsockopt SO_SNDBUF with no value: EINVAL (22)", scerr && n == 22);
+	    sc(6, sv[0]); sc(6, sv[1]);
+	    /* a named socket in the file system, and utimes: the root is read-only in single-user, so update it */
+	    ulen = mkun(&ua, "/tmp/sock.a"); ulen2 = mkun(&ub, "/tmp/sock.b");
+	    sc(10, "/tmp/sock.a"); sc(10, "/tmp/sock.b");
+	    sa = sc(97, 1, 2, 0); check("socket(AF_UNIX, SOCK_DGRAM)", !scerr && sa >= 0);
+	    n = sc(104, sa, &ua, ulen);
+	    if (scerr && n == 30) { sc(21, "ufs", "/", 0x10000, mnt2); check("mount -u -w /", !scerr); n = sc(104, sa, &ua, ulen); }
+	    check("bind to /tmp/sock.a", !scerr);
+	    r = sc(188, "/tmp/sock.a", &us); check("the socket is in the file system: mode S_IFSOCK", !scerr && (us.st_mode & 0170000) == 0140000);
+	    n = sc(104, sa, &ub, ulen2); check("bind a bound socket again: EINVAL (22)", scerr && n == 22);
+	    sb2 = sc(97, 1, 2, 0); n = sc(104, sb2, &ua, ulen); check("bind a second socket to the same name: EADDRINUSE (48)", scerr && n == 48);
+	    n = sc(104, sb2, (char *)0x10, 10); check("bind from a bad address: EFAULT (14)", scerr && n == 14);
+	    n = sc(104, sb2, &ub, 0x7fffffff); check("bind with name length 2 GB: EINVAL (22)", scerr && n == 22);
+	    n = sc(104, sb2, &ub, -1); check("bind with name length -1: EINVAL (22)", scerr && n == 22);
+	    n = sc(104, sb2, &ub, 113); check("bind with name length 113, past the 112 the old-socket rule allows: EINVAL (22)", scerr && n == 22);
+	    n = sc(104, sb2, &ub, 0); check("bind with name length 0: EINVAL (22)", scerr && n == 22);
+	    n = sc(104, sb2, &ub, 1); check("bind with name length 1: EINVAL (22)", scerr && n == 22);
+	    n = sc(104, sb2, &ub, 2); check("bind with name length 2, no path: EINVAL (22)", scerr && n == 22);
+	    n = sc(104, 99, &ub, ulen2); check("bind on a bad descriptor: EBADF (9)", scerr && n == 9);
+	    n = sc(104, con, &ub, ulen2); check("bind on a terminal: ENOTSOCK (38)", scerr && n == 38);
+	    n = sc(98, sb2, &ua, ulen); check("connect to /tmp/sock.a", !scerr);
+	    n = sc(133, sb2, "x", 1, 0, 0, 0); check("sendto on the connected socket: 1", !scerr && n == 1);
+	    fl = 106; n = sc(29, sa, rb, 32, 0, &fr, &fl); check("recvfrom on the bound socket: 'x'", !scerr && n == 1 && rb[0] == 'x');
+	    s3 = sc(97, 1, 2, 0); n = sc(133, s3, "ab", 2, 0, &ua, ulen); check("sendto with an address, unconnected: 2", !scerr && n == 2);
+	    n = sc(29, sa, rb, 32, 0, 0, 0); check("recvfrom: 'ab'", !scerr && n == 2 && sameb(rb, "ab", 2));
+	    n = sc(98, s3, &ub, 0); check("connect with name length 0: EINVAL (22)", scerr && n == 22);
+	    n = sc(98, s3, &ub, 1); check("connect with name length 1: EINVAL (22)", scerr && n == 22);
+	    n = sc(98, s3, &ub, 2); check("connect with name length 2, no path: EINVAL (22)", scerr && n == 22);
+	    n = sc(98, s3, &ub, 113); check("connect with name length 113: EINVAL (22)", scerr && n == 22);
+	    n = sc(98, s3, &ub, 200); check("connect with name length 200: EINVAL (22)", scerr && n == 22);
+	    n = sc(98, s3, &ub, -1); check("connect with name length -1: EINVAL (22)", scerr && n == 22);
+	    mkun(&ub, "/tmp/nonexistent.sock"); n = sc(98, s3, &ub, 2 + 21 + 1); check("connect to a name that is not there: ENOENT (2)", scerr && n == 2);
+	    mkun(&ub, "/etc/passwd"); n = sc(98, s3, &ub, 2 + 11 + 1); check("connect to a file that is not a socket: ENOTSOCK (38)", scerr && n == 38);
+	    n = sc(98, s3, (char *)0x10, 10); check("connect from a bad address: EFAULT (14)", scerr && n == 14);
+	    n = sc(98, 99, &ua, ulen); check("connect on a bad descriptor: EBADF (9)", scerr && n == 9);
+	    n = sc(98, con, &ua, ulen); check("connect on a terminal: ENOTSOCK (38)", scerr && n == 38);
+	    /* a child sends after the parent has gone to sleep in recvfrom */
+	    cf = sc2(2);
+	    if (!scerr && (int)(cf >> 32) == 1) { tvs[0].tv_sec = 0; tvs[0].tv_usec = 300000; sc(93, 0, 0, 0, 0, &tvs[0]); sc(133, s3, "z", 1, 0, &ua, ulen); sc(1, 0); }
+	    n = sc(29, sa, rb, 32, 0, 0, 0); e = scerr; check("recvfrom that sleeps until the child sends: 'z'", !e && n == 1 && rb[0] == 'z');
+	    sc(7, (int)cf, &ut, 0, 0);
+	    /* utimes */
+	    fl = sc(5, "/tmp/ut.tmp", 0x602, 0600); check("create /tmp/ut.tmp", fl >= 0); sc(6, fl);
+	    tvs[0].tv_sec = 1000000000; tvs[0].tv_usec = 0; tvs[1].tv_sec = 1000000007; tvs[1].tv_usec = 0;
+	    n = sc(138, "/tmp/ut.tmp", tvs); check("utimes with times", !scerr);
+	    r = sc(188, "/tmp/ut.tmp", &us); check("stat: atime 1000000000, mtime 1000000007", !scerr && us.st_atime == 1000000000 && us.st_mtime == 1000000007);
+	    n = sc(138, "/tmp/ut.tmp", 0); check("utimes with no times: now", !scerr);
+	    r = sc(188, "/tmp/ut.tmp", &us); check("stat: mtime is now", !scerr && us.st_mtime > 1000000007);
+	    n = sc(138, "/tmp/nonexistent", tvs); check("utimes of a missing file: ENOENT (2)", scerr && n == 2);
+	    n = sc(138, (char *)0x10, tvs); check("utimes of a bad path: EFAULT (14)", scerr && n == 14);
+	    n = sc(138, "/tmp/ut.tmp", (struct timeval *)0x10); check("utimes from a bad time pointer: EFAULT (14)", scerr && n == 14);
+	    sc(6, sa); sc(6, sb2); sc(6, s3);
+	    sc(10, "/tmp/sock.a"); sc(10, "/tmp/ut.tmp");
+	    sc(21, "ufs", "/", 0x10001, mnt2);	/* read-only again */
+	    n = sc(138, "/etc/passwd", tvs); check("utimes on a read-only file system: EROFS (30)", scerr && n == 30);
+	    check("still alive after the hostile calls: getpid", sc(20) > 0 && !scerr);
+	  }
 	  /* fork: anonymous shared memory is shared with descendants, private is copied */
 	  a = MMAP(0, 8192, 3, MAP_ANON_SHAR, -1, 0); b = MMAP(0, 4096, 3, MAP_ANON_PRIV, -1, 0);
 	  ((volatile char *)a)[0] = 1; ((volatile char *)b)[0] = 1;
@@ -506,6 +612,17 @@ int start_c(int *kframe)
 	  h_count = 0; h_wfd = fd2[1]; sc(83, 0, &itv, 0);
 	  r = sc(3, fd2[0], &c, 1); h_wfd = -1;
 	  check("same, SA_RESTART, handler writes a byte -> the read restarts, 1", !scerr && r == 1 && c == 'w' && h_count == 1);
+	  /* the same in recvfrom, which sleeps in the server too */
+	  { int sp[2]; char c2 = 0;
+	    sc(135, 1, 2, 0, sp);
+	    act[2] = 0; sc(46, 14, act, 0);
+	    h_count = 0; sc(83, 0, &itv, 0);
+	    r = sc(29, sp[0], &c2, 1, 0, 0, 0); check("recvfrom on an empty socket, SIGALRM, no SA_RESTART -> EINTR", scerr && r == 4 && h_count == 1);
+	    act[2] = 2; sc(46, 14, act, 0);
+	    h_count = 0; h_wfd = sp[1]; sc(83, 0, &itv, 0);
+	    r = sc(29, sp[0], &c2, 1, 0, 0, 0); h_wfd = -1;
+	    check("same, SA_RESTART, handler writes a byte -> the recvfrom restarts, 1", !scerr && r == 1 && c2 == 'w' && h_count == 1);
+	    sc(6, sp[0]); sc(6, sp[1]); }
 	  /* sigsuspend */
 	  sc(48, 1, 1 << 13);			/* block SIGALRM */
 	  act[2] = 0; sc(46, 14, act, 0);

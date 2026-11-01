@@ -560,11 +560,39 @@ this tree's own record. The script's first run passed steps on a stale
 boot disk because it had not found `nbmakefs`; it now stops when a disk
 is not made. All steps pass on 0156.
 
-*Next, as of 27 October 2026.* Step 4's calls are in, through `fork`
-(0151); S-23 is closed (0152); signals are 0153; `mmap` is step 6.
-The rest of the 42 calls still `nosys` follow, as `/etc/rc` and the
-multi-user programs ask for them -- the server names each missing
-call on the console. Each call is checked against its items in
+*Step 7, socket calls and `utimes`, 31 October 2026 (0158).* A NetBSD
+1.0 multi-user boot, `init` to the `login:` prompt, was measured first:
+only `connect` (98), `sendto` (133) and `setsockopt` (105) were asked
+for and refused. `bind`, `connect`, `sendto`, `recvfrom`, `setsockopt`,
+`getsockopt` and `utimes` now run without the emulator (S-27 in
+`docs/deferred.md`; `docs/provenance/imports.md`). Probe: 303 checks
+in both modes; `docs/tools/regress/sockfuzz.c`, 5,000 hostile calls,
+is a step of `regress.sh`. Two defects found on the way, neither in
+this step's own code: a probe check on `MAP_FIXED` that failed one run
+in 256 (it read the low byte of the time), and unix-domain names of
+0 to 2 bytes, which Lite2 turns into a path of stale mbuf bytes.
+
+*Next, as of 31 October 2026.* The 42-call count given earlier was
+wrong: about 100 table entries are `nosys`, of which about 30 are
+calls that exist in 4.4BSD-Lite2 and that a program can ask for.
+The model for the BSD calls is 4.4BSD-Lite2, branch `dev3` of
+`nmartin0/4.4BSD-Lite2`; its rules for what may be taken from where
+apply. The order the maintainer approved:
+1. This step (0158).
+2. `sbrk` (69) and `sstk` (70), which Lite2 answers `EOPNOTSUPP` in
+   `vm_mmap.c`; `vadvise` (72), where Lite2's `ovadvise()` gives `EINVAL`.
+3. `ktrace` (45), from Lite2's `kern_ktrace.c` and `ktrace.h`.
+4. System V IPC, from a BSD donor; held until the donor's licence and
+   lineage are checked, since Lite2 has none.
+5. The 4.3BSD "old" calls (`COMPAT_43`: 62, 64, 71, 84, 87, 88, 99,
+   101, 102, 113, 114, 125, 141-143, 149, 150), as Lite2 has them.
+6. `undelete` (205), `profil` (44) and the LFS calls (184-187), each its
+   own decision.
+7. `swapon` (85), for which Lite2 has no fit (Mach's default pager does
+   the paging); it will be put to the maintainer as a question.
+Left `nosys`, as in Lite2: `getdomainname` and `setdomainname`
+(162, 163), `getdopt`, `setdopt`, `resuba`, and the obsolete or
+unassigned numbers. Each call is checked against its items in
 `docs/osf1-calls.md`.
 
 ### 3. The locking

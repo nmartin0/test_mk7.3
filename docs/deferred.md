@@ -1741,6 +1741,57 @@ Each run was QEMU TCG, 64 MB of memory. What fails:
     notifications or calls, which take the signal. All found or
     settled by two independent reviews of 0153.
 
+- **S-27. What the socket calls without the emulator leave open.**
+  Step 7 (31 October 2026): `bind` (104), `connect` (98), `sendto`
+  (133), `recvfrom` (29), `setsockopt` (105), `getsockopt` (118), and
+  `utimes` (138). Measured first: a NetBSD 1.0 multi-user boot, `init`
+  to the `login:` prompt, asked for only three missing calls, 98
+  (`init` and the printer daemon, for `syslog()`), 133 (`init`) and 105
+  (`routed`, `inetd`); each program that asked was killed with `SIGSYS`.
+  (a) *The form is Lite2's.* Each is 4.4BSD-Lite2's function, from
+  `sys/kern/uipc_syscalls.c` in `nmartin0/4.4BSD-Lite2`, branch `dev3`,
+  taking the program's pointers, with `sockargs()`, `copyin()`,
+  `sendit()` and `recvit()`, which this file already had. The server's
+  `s_bind()`, `s_connect()`, `s_setsockopt()` and `s_getsockopt()`
+  (and `s_sendmsg()`, `s_recvmsg()` for `sendto`/`recvfrom`) are for
+  the emulator, where the address and the data arrive inline in a Mach
+  message; they are untouched. `utimes()` is a call to `s_utimes()`:
+  the 4.4BSD body is already there, with Lite2's own entry in `#if 0`.
+  Rhapsody 5.3's `bind`, `connect`, `sendto`, `recvfrom`, `setsockopt`
+  and `getsockopt` are the same text, but for `register_t`, Apple's
+  `KERNEL_DEBUG` markers in `sendto` and `recvfrom`, and the two lines
+  in (b). (b) *One line is not Lite2's, and is XNU 123.5's.* Lite2's
+  `getsockopt()` does not test the size it reads from the program, so a
+  negative one is copied out as four billion bytes from a one-mbuf
+  buffer. Built that way, the probe's tests failed twelve checks,
+  among them the console's file type: the server's memory was
+  overwritten. XNU 123.5 refuses a negative size (`EINVAL`); Rhapsody
+  5.3 has Lite2's text. Here `getsockopt()` has the XNU test.
+  `setsockopt()` needs none: Lite2's `valsize > MLEN` compares against
+  a `size_t`, so a negative size is already refused (an independent
+  review found this; the first text of this note had it wrong).
+  (b2) *A unix-domain name of two bytes or fewer is `EINVAL`*, in
+  `unp_bind()` and `unp_connect()`, the test XNU 123.5 has. Lite2 has
+  none, and `sockargs()` does not clear its mbuf, so a name of length
+  0 or 1 was a path made of whatever the last mbuf held (the emulator
+  path has the same flaw and gets the same fix). (c) *A name longer than an mbuf holds is `EINVAL`*, as Lite2's
+  `sockargs()` has it (`MLEN`). (d) *A blocked `recvfrom` sleeps in the
+  server*, as `read` on a pipe does: a signal ends it with `EINTR`, and
+  with `SA_RESTART` it restarts (both in the probe); `connect`'s sleep
+  is the same `tsleep()`, and a blocked `connect` is not tested.
+  (d2) `sosend()` honours only the socket's own non-blocking state, not
+  `MSG_DONTWAIT`, and `soreceive()` with `MSG_WAITALL` sleeps for more
+  after a partial read even with `MSG_DONTWAIT`; both are Lite2's and
+  both put the program to sleep, so the fuzz makes its sockets
+  non-blocking and never passes `MSG_WAITALL`. `SO_SNDTIMEO` and
+  `SO_RCVTIMEO` give `EDOM` for any value, from `sosetopt()`'s test
+  `tv_sec > SHRT_MAX / hz - hz` with `hz` 1000 (read in the source, not
+  run; Lite2's file, not touched). (d3) *Not tested:* sockets of the
+  internet domain (the machine has no network device in the tests, so
+  `syslog`'s UDP `connect`/`sendto`, `routed` and `inetd` are measured
+  only to the point of asking), and a blocked `connect`. (e) The
+  calls still `nosys`: the roadmap, "Next, as of 31 October".
+
 - **S-26. What `mmap` without the emulator leaves open.** Step 6
   (27 October 2026). (a) A file offset is its low 32 bits, as Lite2's
   `pos` is a `vm_offset_t`; a mapping past 4 GB is not asked for by

@@ -60,6 +60,8 @@
 #include <vm/vm.h>
 #include <sys/sysctl.h>
 
+#include "no_emulator.h"	/* AI-ONLY NOTE: utimes() */
+
 static int change_dir __P((struct nameidata *ndp, struct proc *p));
 
 /*
@@ -1542,6 +1544,29 @@ mach_error_t s_utimes(
 	vput(vp);
 	return (error);
 }
+
+#if NO_EMULATOR
+/*
+ * AI-ONLY NOTE: utimes() as 4.4BSD-Lite2 has it, for a process run
+ * without the emulator (docs/deferred.md, S-27).  The body is the one
+ * above, which the emulator's server calls as s_utimes() with the
+ * path and the times already in the server's memory; here they are the
+ * program's, and namei() and copyin() fetch them.  The "#if 0" above
+ * keeps Lite2's own entry as the server found it.
+ */
+struct utimes_args {
+	char	*path;
+	struct	timeval *tptr;
+};
+/* ARGSUSED */
+utimes(p, uap, retval)
+	struct proc *p;
+	register struct utimes_args *uap;
+	int *retval;
+{
+	return (s_utimes(p, uap->path, uap->tptr, retval));
+}
+#endif /* NO_EMULATOR */
 
 /*
  * Truncate a file given its path name.

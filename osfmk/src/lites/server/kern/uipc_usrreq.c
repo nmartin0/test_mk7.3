@@ -387,6 +387,16 @@ unp_bind(unp, nam, p)
 	int error;
 	struct nameidata nd;
 
+	/*
+	 * AI-ONLY NOTE (0158): a name of two bytes or fewer (the length and
+	 * family bytes, no path) is refused.  Without this the path is
+	 * whatever the freed mbuf held, because sockargs() does not clear
+	 * it and the terminating NUL is written at m_len, not at offset 2.
+	 * The test is XNU 123.5's: namelen <= 0 after removing the two
+	 * header bytes gives EINVAL.
+	 */
+	if (nam->m_len <= 2)
+		return (EINVAL);
 	NDINIT(&nd, CREATE, FOLLOW | LOCKPARENT, UIO_SYSSPACE,
 		soun->sun_path, p);
 	if (unp->unp_vnode != NULL)
@@ -435,6 +445,16 @@ unp_connect(so, nam, p)
 	int error;
 	struct nameidata nd;
 
+	/*
+	 * AI-ONLY NOTE (0158): as unp_bind(), a name of two bytes or fewer (the length and
+	 * family bytes, no path) is refused.  Without this the path is
+	 * whatever the freed mbuf held, because sockargs() does not clear
+	 * it and the terminating NUL is written at m_len, not at offset 2.
+	 * The test is XNU 123.5's: namelen <= 0 after removing the two
+	 * header bytes gives EINVAL.
+	 */
+	if (nam->m_len <= 2)
+		return (EINVAL);
 	NDINIT(&nd, LOOKUP, FOLLOW | LOCKLEAF, UIO_SYSSPACE, soun->sun_path, p);
 	if (nam->m_data + nam->m_len == &nam->m_dat[MLEN]) {	/* XXX */
 		if (*(mtod(nam, caddr_t) + nam->m_len - 1) != 0)
